@@ -18,33 +18,6 @@ class CreateProjectScreen extends StatefulWidget {
   State<CreateProjectScreen> createState() => _CreateProjectScreenState();
 }
 
-class FeatureEntry {
-  final String key;
-  final String label;
-  String condition;
-  String? dimension;
-  String? amount;
-  String? customSize;
-
-  FeatureEntry({
-    required this.key,
-    required this.label,
-    this.condition = 'old',
-    this.dimension,
-    this.amount,
-    this.customSize,
-  });
-
-  Map<String, dynamic> toMap() => {
-        'key': key,
-        'label': label,
-        'condition': condition,
-        'dimension': dimension,
-        'amount': amount,
-        'customSize': customSize,
-      };
-}
-
 class _CreateProjectScreenState extends State<CreateProjectScreen> {
   // TODO: Replace with your actual Mapbox Public Key
   final String _mapboxApiKey = "pk.eyJ1Ijoic3dldGhhLTEyNiIsImEiOiJjbWw0MGl4Z3kwdmtrM2RzZDA5YWVoNGFiIn0.qfcnOUytMfXOuLDHzV_r7g";
@@ -60,6 +33,15 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
   final TextEditingController _districtController = TextEditingController();
   final TextEditingController _stateController = TextEditingController(text: "Tamil Nadu");
   final TextEditingController _mapLocationController = TextEditingController();
+
+  // Internal controllers specifically to track Autocomplete correctly
+  TextEditingController? _autoDistrictController;
+  TextEditingController? _autoTalukController;
+
+  // Step 2: Feature / Work Details
+  final TextEditingController _workNameController = TextEditingController();
+  final TextEditingController _workDescriptionController = TextEditingController();
+  final TextEditingController _workAmountController = TextEditingController();
   
   // Step 3: Contact & Details
   final TextEditingController _localPersonNameController = TextEditingController(); 
@@ -73,20 +55,6 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
   bool _isLoading = false;
 
-  // Standard dimensions for Lingam, Nandhi, Avudai
-  final List<Map<String, dynamic>> _predefinedDimensions = [
-    {'name': '2 feet', 'amount': 50000},
-    {'name': '3 feet', 'amount': 75000},
-    {'name': '4 feet', 'amount': 100000},
-  ];
-
-  // Specific dimensions for Shed
-  final List<Map<String, dynamic>> _shedDimensions = [
-    {'name': '6 feet', 'amount': 150000},
-    {'name': '8 feet', 'amount': 200000},
-    {'name': '10 feet', 'amount': 250000},
-  ];
-
   final List<String> _tnDistricts = [
     'Ariyalur', 'Chengalpattu', 'Chennai', 'Coimbatore', 'Cuddalore',
     'Dharmapuri', 'Dindigul', 'Erode', 'Kallakurichi', 'Kancheepuram',
@@ -98,7 +66,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
     'Vellore', 'Viluppuram', 'Virudhunagar'
   ];
 
- final Map<String, List<String>> _districtTaluks = {
+  final Map<String, List<String>> _districtTaluks = {
     'Ariyalur': ['Ariyalur', 'Sendurai', 'Udayarpalayam', 'Andimadam'],
     'Chengalpattu': ['Chengalpattu', 'Cheyyur', 'Madurantakam', 'Pallavaram', 'Tambaram', 'Tiruporur', 'Vandalur', 'Thirukalukundram'],
     'Chennai': ['Ayanavaram', 'Egmore', 'Guindy', 'Mylapore', 'Perambur', 'Tondiarpet', 'Velachery', 'Madhavaram', 'Ambattur', 'Sholinganallur'],
@@ -138,37 +106,16 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
     'Viluppuram': ['Viluppuram', 'Vikravandi', 'Vanur', 'Gingee', 'Marakkanam', 'Kandachipuram', 'Thiruvennainallur'],
     'Virudhunagar': ['Virudhunagar', 'Sivakasi', 'Srivilliputhur', 'Rajapalayam', 'Aruppukkottai', 'Sattur', 'Tiruchuli', 'Kariapatti', 'Watrap'],
   };
-  
-  late List<FeatureEntry> _features;
-  FeatureEntry? _selectedFeatureEntry;
 
   @override
   void initState() {
     super.initState();
-    _features = [
-      FeatureEntry(key: 'lingam', label: 'Lingam'),
-      FeatureEntry(key: 'nandhi', label: 'Nandhi'),
-      FeatureEntry(key: 'avudai', label: 'Avudai'),
-      FeatureEntry(key: 'shed', label: 'Shed'),
-    ];
   }
 
   // --- NEW: CALCULATION LOGIC ---
   void _calculateTotalEstimate() {
-    double total = 0;
-    for (var feature in _features) {
-      // Only include New structures
-      if (feature.condition == 'new' && feature.amount != null) {
-        // Safely parse string amount to double
-        double? amount = double.tryParse(feature.amount.toString());
-        if (amount != null) {
-          total += amount;
-        }
-      }
-    }
-    // Update the controller for the last screen
     setState(() {
-      _estimatedAmountController.text = total.toStringAsFixed(0);
+      _estimatedAmountController.text = _workAmountController.text.trim();
     });
   }
   // ------------------------------
@@ -186,10 +133,14 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
         _mapLocationController.text = "${result['lat'].toStringAsFixed(6)}, ${result['lng'].toStringAsFixed(6)}";
         
         if (result['place'] != null) _placeController.text = result['place'];
-        if (result['district'] != null) _districtController.text = result['district'];
+        if (result['district'] != null) {
+          _districtController.text = result['district'];
+          _autoDistrictController?.text = result['district'];
+        }
         if (result['state'] != null) _stateController.text = result['state'];
         
         _talukController.clear();
+        _autoTalukController?.clear();
       });
     }
   }
@@ -225,14 +176,15 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
   bool _validateCurrentPage() {
     if (_currentPage == 0) {
       // -- STEP 1: LOCATION VALIDATION --
-      if (_placeController.text.trim().isEmpty) return _showWarning('Place name is required');
-      if (_districtController.text.trim().isEmpty) return _showWarning('District is required');
-      if (_talukController.text.trim().isEmpty) return _showWarning('Taluk is required');
       
-      // STRICT Validation for District & Taluk
-      final String selectedDist = _districtController.text.trim();
-      final String selectedTaluk = _talukController.text.trim();
+      // We directly read from the Autocomplete's internal controller to avoid sync issues
+      final String selectedDist = _autoDistrictController?.text.trim() ?? _districtController.text.trim();
+      final String selectedTaluk = _autoTalukController?.text.trim() ?? _talukController.text.trim();
 
+      if (_placeController.text.trim().isEmpty) return _showWarning('Place name is required');
+      if (selectedDist.isEmpty) return _showWarning('District is required');
+      if (selectedTaluk.isEmpty) return _showWarning('Taluk is required');
+      
       if (!_tnDistricts.contains(selectedDist)) {
         return _showWarning('Please select a valid District from the list');
       }
@@ -250,24 +202,9 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
     
     if (_currentPage == 1) {
       // -- STEP 2: FEATURE VALIDATION --
-      bool hasNew = _features.any((f) => f.condition == 'new');
-      if (!hasNew) {
-        return _showWarning('Please select at least one structure to be NEW to proceed.');
-      }
-
-      for (var feature in _features) {
-        if (feature.condition == 'new') {
-          if (feature.dimension == null) {
-            return _showWarning('Please select a size for ${feature.label}');
-          }
-          if (feature.dimension == 'custom' && (feature.customSize == null || feature.customSize!.trim().isEmpty)) {
-            return _showWarning('Please enter custom size for ${feature.label}');
-          }
-          if (feature.amount == null || feature.amount!.trim().isEmpty) {
-            return _showWarning('Please ensure estimate amount is set for ${feature.label}');
-          }
-        }
-      }
+      if (_workNameController.text.trim().isEmpty) return _showWarning('Name of Work is required');
+      if (_workDescriptionController.text.trim().isEmpty) return _showWarning('Description of Work is required');
+      
       return true;
     }
 
@@ -277,7 +214,6 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
       if (_localPersonPhoneController.text.trim().isEmpty) return _showWarning('Local person phone is required');
       
       if (_selectedImages.length < 5) return _showWarning('At least 5 site images are required');
-      if (_estimatedAmountController.text.isEmpty) return _showWarning('Estimated amount is required');
     }
 
     return true; 
@@ -305,21 +241,26 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
         if (url != null) uploadedImageUrls.add(url);
       }
 
-      final List<Map<String, dynamic>> featureMaps = _features.map((f) => f.toMap()).toList();
+      // Read final verified values
+      final String finalDist = _autoDistrictController?.text.trim() ?? _districtController.text.trim();
+      final String finalTaluk = _autoTalukController?.text.trim() ?? _talukController.text.trim();
+
       await FirebaseFirestore.instance.collection('projects').doc(rawId).set({
         'projectId': projectDisplayId,
         'userId': user.uid,
         
         // Location Info
         'place': _placeController.text.trim(),
-        'taluk': _talukController.text.trim(),
-        'district': _districtController.text.trim(),
+        'taluk': finalTaluk,
+        'district': finalDist,
         'state': _stateController.text.trim(),
         'mapLocation': _mapLocationController.text.trim(),
         'visitDate': _selectedDate != null ? Timestamp.fromDate(_selectedDate!) : null,
         
-        // Features
-        'features': featureMaps,
+        // Work Details
+        'workName': _workNameController.text.trim(),
+        'workDescription': _workDescriptionController.text.trim(),
+        'workAmount': _workAmountController.text.trim(),
         
         // Local Contact Info
         'localPersonName': _localPersonNameController.text.trim(),
@@ -407,14 +348,27 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
         onSelected: (String selection) {
           setState(() {
             _districtController.text = selection;
+            _autoDistrictController?.text = selection;
+            
             _talukController.clear(); 
+            _autoTalukController?.clear();
           });
         },
         fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
+          _autoDistrictController = controller; // We grab the internal controller here
+          
           if (controller.text.isEmpty && _districtController.text.isNotEmpty) {
             controller.text = _districtController.text;
           }
-          return _buildStyledTextField(controller, focusNode, 'District', onFieldSubmitted);
+          return _buildStyledTextField(
+            controller, 
+            focusNode, 
+            'District', 
+            onFieldSubmitted,
+            onChanged: (val) {
+              _districtController.text = val; 
+            }
+          );
         },
       ),
     );
@@ -425,19 +379,28 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
       padding: const EdgeInsets.only(bottom: 12),
       child: Autocomplete<String>(
         optionsBuilder: (TextEditingValue val) {
-          final selectedDistrict = _districtController.text;
+          final selectedDistrict = _autoDistrictController?.text.trim() ?? _districtController.text.trim();
           if (selectedDistrict.isEmpty || val.text.isEmpty) return const Iterable<String>.empty();
+          
           final taluks = _districtTaluks[selectedDistrict] ?? [];
           return taluks.where((t) => t.toLowerCase().startsWith(val.text.toLowerCase()));
         },
         onSelected: (String selection) {
-          setState(() => _talukController.text = selection);
+          setState(() {
+            _talukController.text = selection;
+            _autoTalukController?.text = selection;
+          });
         },
         fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
+          _autoTalukController = controller; // We grab the internal controller here
+          
           if (controller.text.isEmpty && _talukController.text.isNotEmpty) {
             controller.text = _talukController.text;
           }
-          bool canInput = _districtController.text.isNotEmpty;
+          
+          final distText = _autoDistrictController?.text.trim() ?? _districtController.text.trim();
+          bool canInput = distText.isNotEmpty;
+          
           return _buildStyledTextField(
             controller, 
             focusNode, 
@@ -445,18 +408,27 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
             onFieldSubmitted,
             enabled: canInput,
             isTalukField: true, 
-            hint: canInput ? 'Type to search Taluk' : 'Select District First'
+            hint: canInput ? 'Type to search Taluk' : 'Select District First',
+            onChanged: (val) {
+              _talukController.text = val; 
+            }
           );
         },
       ),
     );
   }
 
-  Widget _buildStyledTextField(TextEditingController controller, FocusNode focusNode, String label, VoidCallback onSubmitted, {bool enabled = true, String? hint, bool isTalukField = false}) {
+  Widget _buildStyledTextField(
+      TextEditingController controller, 
+      FocusNode focusNode, 
+      String label, 
+      VoidCallback onSubmitted, 
+      {bool enabled = true, String? hint, bool isTalukField = false, ValueChanged<String>? onChanged}) {
     return TextFormField(
       controller: controller,
       focusNode: focusNode,
       enabled: enabled,
+      onChanged: onChanged,
       onFieldSubmitted: (v) => onSubmitted(),
       style: TextStyle(color: enabled ? Colors.black : Colors.black54),
       decoration: InputDecoration(
@@ -499,11 +471,15 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
     return Expanded(child: Container(height: 2, margin: const EdgeInsets.only(bottom: 20, left: 4, right: 4), color: _currentPage > step ? const Color(0xFF5D4037) : const Color(0xFFF5E6CA)));
   }
 
-  Widget _plainTextField(TextEditingController c, String label, {TextInputType keyboard = TextInputType.text, bool readOnly = false}) {
+  Widget _plainTextField(TextEditingController c, String label, {TextInputType keyboard = TextInputType.text, bool readOnly = false, int maxLines = 1, void Function(String)? onChanged}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextFormField(
-        controller: c, keyboardType: keyboard, readOnly: readOnly,
+        controller: c, 
+        keyboardType: keyboard, 
+        readOnly: readOnly,
+        maxLines: maxLines,
+        onChanged: onChanged,
         decoration: InputDecoration(
           labelText: label, filled: true, fillColor: readOnly ? Colors.grey.shade100 : Colors.white,
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFF5E6CA))),
@@ -521,148 +497,36 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
   }
 
   Widget _buildFeaturePage() {
-    return _buildFormContainer(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [_title('Select Features', 'Set condition for each structure'), const SizedBox(height: 16), ..._features.map(_buildFeatureCard)]));
-  }
-
-  Widget _buildFeatureCard(FeatureEntry entry) {
-    List<Map<String, dynamic>> currentDimensions;
-    if (entry.key == 'shed') {
-      currentDimensions = _shedDimensions;
-    } else {
-      currentDimensions = _predefinedDimensions;
-    }
-
-    String customSizeLabel = 'Size (e.g. 5 ft)';
-    if (entry.key == 'avudai') {
-      customSizeLabel = 'Width of Avudai';
-    }
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFF5E6CA))),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Text(entry.label,
-              style: GoogleFonts.poppins(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: const Color(0xFF3E2723))),
-          const SizedBox(width: 8),
-          Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                  color: entry.condition == 'old'
-                      ? Colors.grey.shade200
-                      : Colors.green.shade100,
-                  borderRadius: BorderRadius.circular(6)),
-              child: Text(entry.condition == 'old' ? 'Old' : 'New',
-                  style: TextStyle(
-                      fontSize: 10,
-                      color: entry.condition == 'old'
-                          ? Colors.grey.shade800
-                          : Colors.green.shade800,
-                      fontWeight: FontWeight.w600)))
-        ]),
-        const SizedBox(height: 8),
-        Row(children: [
-          Expanded(
-              child: _buildFeatureConditionButton(
-                  label: 'Old / Existing',
-                  isSelected: entry.condition == 'old',
-                  onTap: () {
-                    setState(() {
-                      entry.condition = 'old';
-                      entry.dimension = null;
-                      entry.amount = null;
-                    });
-                    // Trigger Calculation
-                    _calculateTotalEstimate();
-                  })),
-          const SizedBox(width: 8),
-          Expanded(
-              child: _buildFeatureConditionButton(
-                  label: 'New Structure',
-                  isSelected: entry.condition == 'new',
-                  onTap: () {
-                    setState(() {
-                      entry.condition = 'new';
-                      _selectedFeatureEntry = entry;
-                    });
-                    // Trigger Calculation
-                    _calculateTotalEstimate();
-                  })),
-        ]),
-        
-        if (entry.condition == 'new') ...[
-          const SizedBox(height: 12),
+    return _buildFormContainer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start, 
+        children: [
+          _title('Select Features', 'Provide the details for the work'), 
+          const SizedBox(height: 16), 
           
-          ...currentDimensions.map((dim) => _buildFeatureDimensionTile(
-              entry: entry,
-              value: dim['name'],
-              title: dim['name'],
-              subtitle: 'Estimate: ₹${dim['amount']}',
-              onSelected: () {
-                setState(() {
-                  entry.dimension = dim['name'];
-                  entry.amount = dim['amount'].toString();
-                });
-                // Trigger Calculation
-                _calculateTotalEstimate();
-              })),
-
-          _buildFeatureDimensionTile(
-              entry: entry,
-              value: 'custom',
-              title: 'Other',
-              subtitle: 'Custom Size & Amount',
-              onSelected: () {
-                setState(() {
-                  entry.dimension = 'custom';
-                });
-                // Note: We don't calculate here because amount is empty initially
-              }),
-              
-          if (entry.dimension == 'custom') ...[
-            const SizedBox(height: 8),
-            TextField(
-                decoration: InputDecoration(
-                  labelText: customSizeLabel, 
-                  border: const OutlineInputBorder()
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFF5E6CA))),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start, 
+              children: [
+                _plainTextField(_workNameController, 'Name of Work *'),
+                _plainTextField(_workDescriptionController, 'Description of Work *', maxLines: 3),
+                _plainTextField(
+                  _workAmountController, 
+                  'Amount (Optional)', 
+                  keyboard: TextInputType.number,
+                  onChanged: (v) => _calculateTotalEstimate()
                 ),
-                onChanged: (v) => entry.customSize = v
+              ]
             ),
-            const SizedBox(height: 8),
-            TextField(
-                decoration: const InputDecoration(
-                  labelText: 'Required Amount (Rs)', 
-                  border: OutlineInputBorder()
-                ),
-                keyboardType: TextInputType.number,
-                onChanged: (v) {
-                   entry.amount = v;
-                   // Trigger Calculation as user types
-                   _calculateTotalEstimate();
-                }
-            ),
-          ]
+          )
         ]
-      ]),
+      )
     );
-  }
-
-  Widget _buildFeatureConditionButton({required String label, required bool isSelected, required VoidCallback onTap}) {
-    return InkWell(onTap: onTap, child: Container(padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8), decoration: BoxDecoration(color: isSelected ? const Color(0xFFF5E6CA) : Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: isSelected ? const Color(0xFF5D4037) : const Color(0xFFF5E6CA))),
-    child: Row(children: [Icon(isSelected ? Icons.radio_button_checked : Icons.radio_button_off, size: 18, color: const Color(0xFF5D4037)), const SizedBox(width: 6), Expanded(child: Text(label, style: const TextStyle(fontSize: 12)))])));
-  }
-
-  Widget _buildFeatureDimensionTile({required FeatureEntry entry, required String value, required String title, required String subtitle, required VoidCallback onSelected}) {
-    final bool selected = entry.dimension == value;
-    return InkWell(onTap: onSelected, child: Container(margin: const EdgeInsets.only(bottom: 6), padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: selected ? const Color(0xFFF5E6CA) : Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: selected ? const Color(0xFF5D4037) : const Color(0xFFF5E6CA))),
-    child: Row(children: [Icon(selected ? Icons.check_circle : Icons.circle_outlined, size: 20, color: const Color(0xFF5D4037)), const SizedBox(width: 10), Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)), Text(subtitle, style: const TextStyle(fontSize: 11, color: Colors.grey))])])));
   }
 
   Widget _buildContactPage() {
